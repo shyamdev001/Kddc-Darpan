@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   MAX_ALERT_RECIPIENTS,
   OFFLINE_AFTER_CHOICES,
+  SUMMARY_EXPIRY_DAYS,
   type AlertEntry,
   type AlertSettingsValue,
   type AlertsResponse,
@@ -243,6 +244,36 @@ function SettingsCard({ data, onSaved }: { data: AlertsResponse; onSaved: (d: Al
             </p>
           </div>
           <HoursEditor value={value.window} onChange={(window) => setValue({ ...value, window })} idPrefix="alert-window" labels={WINDOW_LABELS} />
+        </div>
+
+        <div className="grid gap-3 rounded-lg bg-mist/50 p-3">
+          <label className="flex items-start gap-3">
+            <input
+              type="checkbox"
+              checked={value.dailySummary.enabled}
+              onChange={(e) => setValue({ ...value, dailySummary: { ...value.dailySummary, enabled: e.target.checked } })}
+              className="mt-0.5 size-4 accent-neel"
+            />
+            <span className="grid gap-0.5">
+              <span className="text-sm font-medium">Daily summary email</span>
+              <span className="text-sm text-muted-foreground">
+                Once a day to the same addresses: screens offline or silent, download problems, low storage, and ads ending in the next{" "}
+                {SUMMARY_EXPIRY_DAYS} days. An all-clear day says so.
+              </span>
+            </span>
+          </label>
+          <div className="flex items-center gap-2">
+            <Label htmlFor="summary-at">Send at</Label>
+            <input
+              id="summary-at"
+              type="time"
+              value={value.dailySummary.at}
+              disabled={!value.dailySummary.enabled}
+              onChange={(e) => e.target.value && setValue({ ...value, dailySummary: { ...value.dailySummary, at: e.target.value } })}
+              className="h-9 rounded-md border border-input bg-card px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50"
+            />
+            <span className="text-sm text-muted-foreground">India time</span>
+          </div>
         </div>
 
         {data.mailDriver === "console" && (

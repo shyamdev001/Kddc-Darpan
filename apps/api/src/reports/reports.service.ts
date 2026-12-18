@@ -5,6 +5,10 @@ import type { AuthUser } from '../auth/auth.types';
 import { isHeadOffice, screenScopeSql } from '../auth/scope';
 import { PrismaService } from '../prisma/prisma.service';
 import type { PlayLogEntryDto, PlayReportQueryDto } from './reports.dto';
+import { buildXlsx, type Cell } from './xlsx';
+
+const IST_STAMP = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });
+const minutes = (ms: number | bigint) => Math.round(Number(ms) / 6_000) / 10;
 
 const DAY_MS = 86_400_000;
 /** A TV clock may run a little ahead; anything further in the future is a broken clock. */
@@ -149,7 +153,85 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
 
   /** One row per day, screen and ad. UTF-8 with a BOM so Excel shows Gujarati names correctly. */
   async exportCsv(q: PlayReportQueryDto, user: AuthUser): Promise<string> {
-    const rows = await this.prisma.$queryRaw<{ day: string; branch: string | null; screen: string; ad: string; plays: number; durationMs: bigint; uncertain: number }[]>`
+    const rows = await this.detail(q, user);
+    const lines = [['Date', 'Branch', 'Screen', 'Ad', 'Plays', 'Minutes on screen', 'Plays with TV clock not set'].join(',')];
+    for (const r of rows) {
+      lines.push(
+        [r.day, r.branch ?? '', r.screen, r.ad, String(r.plays), (Number(r.durationMs) / 60_000).toFixed(1), String(r.uncertain)].map(csvCell).join(','),
+      );
+    }
+    return '\uFEFF' + lines.join('\r\n') + '\r\n';
+  }
+
+  /**
+   * The same report as a formatted Excel workbook: a summary sheet (period, filters, totals), then
+   * by ad, by screen, by day, and every row (day, screen, ad).
+   */
+  async exportXlsx(q: PlayReportQueryDto, user: AuthUser, now = new Date()): Promise<Buffer> {
+    const [report, rows, filters] = await Promise.all([this.report(q, user), this.detail(q, user), this.filterNames(q)]);
+    const t = report.totals;
+    const summary: Cell[][] = [
+      [{ v: 'KDCC Darpan: proof of play', s: 'title' }],
+      [],
+      [{ v: 'Period', s: 'bold' }, q.from === q.to ? q.from : `${q.from} to ${q.to}`],
+      ...filters.map((f): Cell[] => [{ v: f[0], s: 'bold' }, f[1]]),
+      [{ v: 'Made', s: 'bold' }, `${IST_STAMP.format(now)} (India time) by ${user.name}`],
+      [],
+      [{ v: 'Plays', s: 'bold' }, t.plays],
+      [{ v: 'Hours on screen', s: 'bold' }, { v: Math.round(t.durationMs / 360_000) / 10, s: 'dec' }],
+      [{ v: 'Screens', s: 'bold' }, t.screens],
+      [{ v: 'Ads', s: 'bold' }, t.ads],
+      [{ v: 'Plays with TV clock not set', s: 'bold' }, t.uncertainPlays],
+    ];
+    if (t.uncertainPlays) summary.push([], ['Plays with the TV clock not set were recorded after a power cut, before the internet came back: counted, but their time of day may be off.']);
+    if (rows.length >= MAX_EXPORT_ROWS) summary.push([], [`Only the first ${MAX_EXPORT_ROWS.toLocaleString('en-IN')} detail rows are included. Pick a shorter period for all of them.`]);
+    return buildXlsx([
+      { name: 'Summary', widths: [30, 60], rows: summary },
+      {
+        name: 'By ad',
+        header: true,
+        widths: [44, 10, 18, 10],
+        rows: [['Ad', 'Plays', 'Minutes on screen', 'Screens'], ...report.byMedia.map((r): Cell[] => [r.name, r.plays, { v: minutes(r.durationMs), s: 'dec' }, r.screens])],
+      },
+      {
+        name: 'By screen',
+        header: true,
+        widths: [24, 30, 10, 18, 8],
+        rows: [
+          ['Branch', 'Screen', 'Plays', 'Minutes on screen', 'Ads'],
+          ...report.byScreen.map((r): Cell[] => [r.branch ?? '', r.name, r.plays, { v: minutes(r.durationMs), s: 'dec' }, r.ads]),
+        ],
+      },
+      {
+        name: 'By day',
+        header: true,
+        widths: [12, 10, 18],
+        rows: [['Date', 'Plays', 'Minutes on screen'], ...report.byDay.map((r): Cell[] => [r.day, r.plays, { v: minutes(r.durationMs), s: 'dec' }])],
+      },
+      {
+        name: 'Every play day',
+        header: true,
+        widths: [12, 24, 30, 44, 8, 18, 14],
+        rows: [
+          ['Date', 'Branch', 'Screen', 'Ad', 'Plays', 'Minutes on screen', 'Clock not set'],
+          ...rows.map((r): Cell[] => [r.day, r.branch ?? '', r.screen, r.ad, r.plays, { v: minutes(r.durationMs), s: 'dec' }, r.uncertain]),
+        ],
+      },
+    ]);
+  }
+
+  /** The filters in words, for the summary sheet. */
+  private async filterNames(q: PlayReportQueryDto): Promise<[string, string][]> {
+    const out: [string, string][] = [];
+    if (q.branchId) out.push(['Branch', (await this.prisma.branch.findUnique({ where: { id: q.branchId }, select: { name: true } }))?.name ?? 'Removed branch']);
+    if (q.screenId) out.push(['Screen', (await this.prisma.screen.findUnique({ where: { id: q.screenId }, select: { name: true } }))?.name ?? 'Removed screen']);
+    if (q.mediaId) out.push(['Ad', (await this.prisma.media.findUnique({ where: { id: q.mediaId }, select: { displayName: true } }))?.displayName ?? 'Removed ad']);
+    if (!out.length) out.push(['Showing', 'All screens and ads']);
+    return out;
+  }
+
+  private detail(q: PlayReportQueryDto, user: AuthUser) {
+    return this.prisma.$queryRaw<{ day: string; branch: string | null; screen: string; ad: string; plays: number; durationMs: bigint; uncertain: number }[]>`
       SELECT to_char(d."day", 'YYYY-MM-DD') AS day, COALESCE(b."name", d."branchName") AS branch,
              COALESCE(s."name", d."screenName") AS screen, COALESCE(m."displayName", d."mediaName") AS ad,
              d."plays", d."durationMs", d."uncertainPlays" AS uncertain
@@ -160,13 +242,6 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
       WHERE ${this.where(q, user)}
       ORDER BY d."day", branch NULLS LAST, screen, ad
       LIMIT ${MAX_EXPORT_ROWS}`;
-    const lines = [['Date', 'Branch', 'Screen', 'Ad', 'Plays', 'Minutes on screen', 'Plays with TV clock not set'].join(',')];
-    for (const r of rows) {
-      lines.push(
-        [r.day, r.branch ?? '', r.screen, r.ad, String(r.plays), (Number(r.durationMs) / 60_000).toFixed(1), String(r.uncertain)].map(csvCell).join(','),
-      );
-    }
-    return '﻿' + lines.join('\r\n') + '\r\n';
   }
 
   private where(q: Filter, user: AuthUser): Prisma.Sql {

@@ -613,3 +613,32 @@ describe('abandoned registrations', () => {
     assert.equal((await call(t.base, 'GET', '/devices/status', { token: abandoned.deviceToken })).status, 401);
   });
 });
+
+describe('preview: what a screen shows at a chosen time', () => {
+  it('answers with the playlist for that time, media names included, and only for screens the user may see', async () => {
+    const tv = await pairedTv(t.base, admin, places.nadiadStation.id, 'Preview TV');
+    const poster = await createMedia(t.prisma, 'Preview poster');
+    const evening = await createMedia(t.prisma, 'Preview evening ad');
+    await assign(t.prisma, (await createPlaylist(t.prisma, 'Preview all day', [poster.id])).id, 'SCREEN', tv.deviceId);
+    await assign(t.prisma, (await createPlaylist(t.prisma, 'Preview evenings', [evening.id])).id, 'SCREEN', tv.deviceId, [{ start: '17:00', end: '20:00' }]);
+    t.app.get(ManifestService).invalidate(null);
+
+    const at = (hhmm: string) => {
+      const d = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
+      return encodeURIComponent(new Date(`${d}T${hhmm}:00+05:30`).toISOString());
+    };
+    const morning = await call(t.base, 'GET', `/screens/${tv.deviceId}/preview?at=${at('11:00')}`, { cookie: admin });
+    assert.equal(morning.status, 200, JSON.stringify(morning.body));
+    assert.equal(morning.body.state, 'PLAYLIST');
+    assert.equal(morning.body.playlist.name, 'Preview all day');
+    assert.equal(morning.body.items[0].name, 'Preview poster');
+    const evenings = await call(t.base, 'GET', `/screens/${tv.deviceId}/preview?at=${at('18:30')}`, { cookie: admin });
+    assert.equal(evenings.body.playlist.name, 'Preview evenings');
+    assert.equal((await call(t.base, 'GET', `/screens/${tv.deviceId}/preview`, { cookie: admin })).status, 200, 'no time means now');
+
+    assert.equal((await call(t.base, 'GET', `/screens/${tv.deviceId}/preview?at=soon`, { cookie: admin })).status, 400);
+    assert.equal((await call(t.base, 'GET', `/screens/${tv.deviceId}/preview?at=2031-01-01T00:00:00Z`, { cookie: admin })).status, 400);
+    const otherBranch = await login(t.base, await createUser(t.prisma, 'BRANCH_VIEWER', { branchId: places.matarBranch.id }));
+    assert.equal((await call(t.base, 'GET', `/screens/${tv.deviceId}/preview`, { cookie: otherBranch })).status, 404);
+  });
+});

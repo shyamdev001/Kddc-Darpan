@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException, type OnModuleDestroy } from '@nestjs/common';
 import type { Subscription } from 'rxjs';
-import { youtubeId, type Manifest, type ManifestApp, type ManifestBroadcast, type ManifestItem, type ManifestPlaylist, type ManifestSettings } from '@darpan/shared';
+import { previewAt, youtubeId, type ScreenPreview, type Manifest, type ManifestApp, type ManifestBroadcast, type ManifestItem, type ManifestPlaylist, type ManifestSettings } from '@darpan/shared';
 import { createHash } from 'node:crypto';
 import type { Prisma } from '../generated/prisma/client';
 import { effectiveSeconds } from '../playlists/playlists.service';
@@ -82,6 +82,24 @@ export class ManifestService implements OnModuleDestroy {
    * Only processed (READY) files with a checksum are listed, and ads that have already ended are
    * left out. Upcoming ads are included with validFrom so the TV can download them early.
    */
+  /** What the screen shows at `at`, with media names and thumbnails for the dashboard. */
+  async preview(screenId: string, at: Date): Promise<ScreenPreview> {
+    const p = previewAt(await this.build(screenId), at);
+    if (!p.items.length) return p;
+    const rows = await this.prisma.media.findMany({
+      where: { id: { in: [...new Set(p.items.map((i) => i.mediaId))] } },
+      select: { id: true, displayName: true, thumbKey: true, updatedAt: true },
+    });
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    return {
+      ...p,
+      items: p.items.map((i) => {
+        const r = byId.get(i.mediaId);
+        return { ...i, name: r?.displayName ?? 'Removed media', thumbUrl: r?.thumbKey ? `/api/media/${r.id}/thumbnail?v=${r.updatedAt.getTime()}` : null };
+      }),
+    };
+  }
+
   async build(screenId: string): Promise<Manifest> {
     const generation = this.generation;
     const manifest = await this.buildFresh(screenId);

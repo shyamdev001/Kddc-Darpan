@@ -18,6 +18,17 @@ export class ReportsController {
 
   @Get('plays/export')
   async export(@Query() q: PlayReportQueryDto, @CurrentUser() user: AuthUser, @Res() res: Response) {
+    if (q.format === 'xlsx') {
+      const xlsx = await this.reports.exportXlsx(q, user);
+      res
+        .set({
+          'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          'Content-Disposition': `attachment; filename="proof-of-play-${q.from}-to-${q.to}.xlsx"`,
+          'Cache-Control': 'no-store',
+        })
+        .send(xlsx);
+      return;
+    }
     const csv = await this.reports.exportCsv(q, user);
     res
       .set({

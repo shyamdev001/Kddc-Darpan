@@ -90,8 +90,8 @@ before(async () => {
   admin = await helpers.login(t.base, await helpers.createUser(t.prisma, 'HO_ADMIN'));
   await t.prisma.alertSettings.upsert({
     where: { id: 1 },
-    create: { id: 1, enabled: true, offlineAfterMin: 5, recipients: RECIPIENTS, daysOfWeek: [0, 1, 2, 3, 4, 5, 6], onTime: '00:00', offTime: '23:59', closedSaturdays: [] },
-    update: { enabled: true, offlineAfterMin: 5, recipients: RECIPIENTS, daysOfWeek: [0, 1, 2, 3, 4, 5, 6], onTime: '00:00', offTime: '23:59', closedSaturdays: [] },
+    create: { id: 1, enabled: true, offlineAfterMin: 5, recipients: RECIPIENTS, daysOfWeek: [0, 1, 2, 3, 4, 5, 6], onTime: '00:00', offTime: '23:59', closedSaturdays: [], dailySummary: false },
+    update: { enabled: true, offlineAfterMin: 5, recipients: RECIPIENTS, daysOfWeek: [0, 1, 2, 3, 4, 5, 6], onTime: '00:00', offTime: '23:59', closedSaturdays: [], dailySummary: false },
   });
 });
 
@@ -201,5 +201,76 @@ describe('alert emails over SMTP', () => {
     assert.equal(smtp.received.length, 3);
     assert.match(text(2), /- Lobby TV, last heard/);
     assert.doesNotMatch(text(2), /Cash counter TV/, 'already reported, still the same outage');
+  });
+});
+
+describe('daily summary email', () => {
+  // Monday 21 Dec 2026, 11:00 India time (05:30 UTC); the summary is set for 10:30.
+  const now = new Date('2026-12-21T05:30:00Z');
+  const text = (i: number) => smtp.received[i].data.replace(/=\r\n/g, '');
+
+  before(async () => {
+    await t.prisma.alertSettings.update({ where: { id: 1 }, data: { dailySummary: true, dailySummaryAt: '10:30', lastSummaryOn: null } });
+    const tv = (name: string, lastSeenAt: Date, extra: object = {}) => {
+      const { hash } = newDeviceToken();
+      return t.prisma.screen.create({
+        data: { hardwareId: `hw-${hash.slice(0, 12)}`, deviceTokenHash: hash, name, status: 'ONLINE', branchId, pairedAt: lastSeenAt, lastSeenAt, ...extra },
+      });
+    };
+    await tv('Summary offline TV', new Date(now.getTime() - 60 * 60_000));
+    await tv('Summary gone TV', new Date(now.getTime() - 3 * 86_400_000));
+    await tv('Summary full TV', now, { storageFreeMb: 300 });
+    await tv('Summary refused TV', now, { downloadError: 'Manifest refused: not signed by the server' });
+    await helpers.createMedia(t.prisma, 'Diwali FD offer', { endDate: new Date(now.getTime() + 86_400_000) });
+    await helpers.createMedia(t.prisma, 'Long running ad', { endDate: new Date(now.getTime() + 10 * 86_400_000) });
+  });
+
+  it('goes once a day, not before its time, listing what needs attention', async () => {
+    const alerts = t.app.get(AlertsService);
+    assert.equal(await alerts.dailySummaryDue(new Date(now.getTime() - 60 * 60_000)), false, '10:00 is before 10:30');
+    assert.equal(smtp.received.length, 0);
+
+    assert.equal(await alerts.dailySummaryDue(now), true);
+    assert.equal(smtp.received.length, 1);
+    assert.deepEqual([...smtp.received[0].to].sort(), [...RECIPIENTS].sort());
+    const body = text(0);
+    assert.match(body, /Subject: KDCC Darpan daily summary: .*offline/);
+    assert.match(body, /Offline now, should be on \(\d+\):[\s\S]*- Summary offline TV, last heard/);
+    assert.match(body, /Not heard from for more than a day[\s\S]*- Summary gone TV/);
+    assert.match(body, /Low on storage \(1\):[\s\S]*- Summary full TV, 300 MB free/);
+    assert.match(body, /Download problems[\s\S]*- Summary refused TV: Manifest refused/);
+    assert.match(body, /Ads ending in the next 3 days \(1\):\r?\n {2}- Diwali FD offer, last day Tue, 22 Dec/);
+    assert.doesNotMatch(body, /Long running ad/);
+    const offlineSection = body.slice(body.indexOf('Offline now'), body.indexOf('Not heard from'));
+    assert.doesNotMatch(offlineSection, /Summary gone TV/, 'a TV silent for days is listed once, apart');
+
+    assert.equal(await alerts.dailySummaryDue(new Date(now.getTime() + 3 * 3_600_000)), false, 'once a day');
+    assert.equal(smtp.received.length, 1);
+    // The next day it goes again.
+    assert.equal(await alerts.dailySummaryDue(new Date(now.getTime() + 86_400_000)), true);
+    assert.equal(smtp.received.length, 2);
+  });
+
+  it('a refused email is tried again at the next check', async () => {
+    const alerts = t.app.get(AlertsService);
+    const day3 = new Date(now.getTime() + 2 * 86_400_000);
+    smtp.state.refuse = true;
+    assert.equal(await alerts.dailySummaryDue(day3), false);
+    smtp.state.refuse = false;
+    assert.equal(await alerts.dailySummaryDue(new Date(day3.getTime() + 60_000)), true);
+    assert.equal(smtp.received.length, 1);
+  });
+
+  it('is switched on and timed from the Alerts page, audit-logged', async () => {
+    const before = await helpers.call(t.base, 'GET', '/alerts', { cookie: admin });
+    const settings = { ...before.body.settings, dailySummary: { enabled: false, at: '09:15' } };
+    const res = await helpers.call(t.base, 'PUT', '/alerts/settings', { cookie: admin, body: settings });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.deepEqual(res.body.settings.dailySummary, { enabled: false, at: '09:15' });
+    const bad = await helpers.call(t.base, 'PUT', '/alerts/settings', { cookie: admin, body: { ...settings, dailySummary: { enabled: true, at: '25:00' } } });
+    assert.equal(bad.status, 400);
+    const row = await t.prisma.auditLog.findFirst({ where: { action: 'alert_settings.update' }, orderBy: { createdAt: 'desc' } });
+    assert.equal((row?.details as { dailySummaryAt?: string }).dailySummaryAt, '09:15');
+    assert.equal(await t.app.get(AlertsService).dailySummaryDue(new Date(now.getTime() + 5 * 86_400_000)), false, 'switched off');
   });
 });

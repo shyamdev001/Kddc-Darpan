@@ -2,7 +2,7 @@
 // and which links can be broadcast.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { isYoutubeHost, youtubeId } from '@darpan/shared';
+import { isYoutubeHost, largeVideoNote, previewAt, youtubeId, type Manifest } from '@darpan/shared';
 import { base32Decode, base32Encode, codeAt, decryptSecret, encryptSecret, hashRecoveryCode, verifyCode } from '../src/auth/totp';
 import { hashDeviceToken, newDeviceToken, newPairingCode } from '../src/screens/device-auth';
 import { appliesTo, type ScreenPlace } from '../src/screens/playlist-resolver.service';
@@ -153,5 +153,74 @@ describe('app builds only go up (K4)', () => {
     const msg = olderBuildProblem(1003, { versionCode: 142, versionName: '0.1.142' });
     assert.equal(msg, null, 'the offset lifts new builds above the old run numbers');
     assert.match(olderBuildProblem(5, { versionCode: 1042, versionName: '0.1.1042' })!, /version\.properties/);
+  });
+});
+
+describe('large video warning', () => {
+  const v = (mb: number, sec: number | null, extra: object = {}) =>
+    ({ type: 'VIDEO', status: 'READY', sizeBytes: mb * 1_048_576, durationSec: sec, ...extra }) as Parameters<typeof largeVideoNote>[0];
+
+  it('a short ad is fine', () => {
+    assert.equal(largeVideoNote(v(10, 20)), null);
+    assert.equal(largeVideoNote(v(80, null, { type: 'IMAGE' })), null, 'images never');
+    assert.equal(largeVideoNote(v(80, 120, { status: 'PROCESSING' })), null, 'only once processed');
+  });
+
+  it('a big or long video says how long each TV needs on a slow link', () => {
+    assert.match(largeVideoNote(v(54, 40))!, /^54 MB: about 4 min for each TV to download on a 2 Mbps branch link/);
+    assert.match(largeVideoNote(v(12, 95))!, /^95 s long, 12 MB: about 1 min/);
+  });
+});
+
+describe('what a screen shows at a chosen time', () => {
+  const item = (mediaId: string, validUntil: string | null = null) => ({
+    mediaId, url: `/m/${mediaId}`, sha256: mediaId, size: 1, type: 'IMAGE' as const, durationSec: 10, validFrom: null, validUntil,
+  });
+  const manifest = (over: Partial<Manifest> = {}): Manifest => ({
+    version: '1',
+    items: [item('slide'), item('fd-offer'), item('evening-ad', '2026-12-25T00:00:00Z'), item('gold-loan')],
+    playlists: [
+      { id: 'eve', name: 'Evening', slots: [{ days: [], start: '17:00', end: '20:00', fromDate: null, toDate: null }], items: [{ mediaId: 'evening-ad', durationSec: 15 }] },
+      { id: 'all', name: 'Main', slots: [], items: [{ mediaId: 'fd-offer', durationSec: 10 }, { mediaId: 'gold-loan', durationSec: 12 }] },
+    ],
+    settings: { orientation: 'LANDSCAPE', hours: { days: [1, 2, 3, 4, 5, 6], on: '10:00', off: '19:00', closedSaturdays: [2, 4] } },
+    fallbackMediaId: 'slide',
+    ...over,
+  }) as Manifest;
+  // India time = UTC + 5:30. Monday 21 Dec 2026.
+  const ist = (date: string, hhmm: string) => new Date(`${date}T${hhmm}:00+05:30`);
+
+  it('plays the all-day playlist in the morning and the timed one in its slot', () => {
+    const morning = previewAt(manifest(), ist('2026-12-21', '11:00'));
+    assert.equal(morning.state, 'PLAYLIST');
+    assert.equal(morning.playlist?.name, 'Main');
+    assert.deepEqual(morning.items.map((i) => i.mediaId), ['fd-offer', 'gold-loan']);
+    assert.equal(morning.loopSec, 22);
+    assert.equal(previewAt(manifest(), ist('2026-12-21', '18:00')).playlist?.name, 'Evening');
+  });
+
+  it('is dark outside display hours, on Sundays and on the 2nd Saturday', () => {
+    assert.equal(previewAt(manifest(), ist('2026-12-21', '19:30')).state, 'OFF');
+    assert.equal(previewAt(manifest(), ist('2026-12-20', '12:00')).state, 'OFF', 'Sunday');
+    assert.equal(previewAt(manifest(), ist('2026-12-12', '12:00')).state, 'OFF', '2nd Saturday');
+    assert.equal(previewAt(manifest(), ist('2026-12-19', '12:00')).state, 'PLAYLIST', '3rd Saturday');
+  });
+
+  it('falls through to the next playlist once the timed ad has ended, and to the default slide when nothing is left', () => {
+    assert.equal(previewAt(manifest(), ist('2026-12-28', '18:00')).playlist?.name, 'Main', 'evening ad ended on the 25th');
+    const onlyTimed = manifest({ playlists: [manifest().playlists[0]] });
+    const slide = previewAt(onlyTimed, ist('2026-12-21', '11:00'));
+    assert.equal(slide.state, 'DEFAULT_SLIDE');
+    assert.deepEqual(slide.items.map((i) => i.mediaId), ['slide']);
+    assert.equal(previewAt(manifest({ playlists: [], fallbackMediaId: null }), ist('2026-12-21', '11:00')).state, 'NOTHING');
+  });
+
+  it('a running broadcast holds the screen until it ends', () => {
+    const broadcast = {
+      id: 'b', kind: 'MESSAGE' as const, title: 'Branch closed today', message: null, media: null, link: null, muted: true,
+      startedAt: ist('2026-12-21', '09:00').toISOString(), endsAt: ist('2026-12-21', '13:00').toISOString(),
+    };
+    assert.equal(previewAt(manifest({ broadcast }), ist('2026-12-21', '12:00')).state, 'BROADCAST');
+    assert.equal(previewAt(manifest({ broadcast }), ist('2026-12-21', '14:00')).state, 'PLAYLIST');
   });
 });

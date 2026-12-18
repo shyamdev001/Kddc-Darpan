@@ -1,10 +1,11 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Req, Res } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query, Req, Res } from '@nestjs/common';
 import { SkipThrottle, Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import type { AuthUser } from '../auth/auth.types';
 import { CurrentUser, Roles } from '../auth/decorators';
 import { CommandsService } from './commands.service';
 import { KioskService } from './kiosk.service';
+import { ManifestService } from './manifest.service';
 import { ClaimScreenDto, KioskReleaseDto, ReplaceScreenDto, SendCommandDto, SetKioskPinDto, SetPlaylistDto, UpdateScreenDto } from './screen.dto';
 import { ScreensService } from './screens.service';
 
@@ -14,6 +15,7 @@ export class ScreensController {
     private readonly screens: ScreensService,
     private readonly commands: CommandsService,
     private readonly kiosk: KioskService,
+    private readonly manifests: ManifestService,
   ) {}
 
   @Get('screens')
@@ -31,6 +33,17 @@ export class ScreensController {
   @Get('screens/fleet')
   fleet(@CurrentUser() user: AuthUser) {
     return this.screens.fleet(user);
+  }
+
+  /** What the screen shows at a chosen time (default now), from today's playlists and schedules. */
+  @Get('screens/:id/preview')
+  async preview(@Param('id', ParseUUIDPipe) id: string, @Query('at') at: string | undefined, @CurrentUser() user: AuthUser) {
+    await this.screens.assertVisible(id, user);
+    const when = at ? new Date(at) : new Date();
+    if (Number.isNaN(when.getTime()) || Math.abs(when.getTime() - Date.now()) > 400 * 86_400_000) {
+      throw new BadRequestException('Pick a time within a year from now');
+    }
+    return this.manifests.preview(id, when);
   }
 
   @Get('screens/:id')

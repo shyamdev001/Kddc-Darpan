@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import { goToSignInExpired } from "@/lib/session-expired";
-import type { MediaItem, UpdateMediaRequest } from "@darpan/shared";
+import { largeVideoNote, type MediaItem, type UpdateMediaRequest } from "@darpan/shared";
 import { Loader2, RotateCcw, Trash2 } from "lucide-react";
 import {
   AlertDialog,
@@ -135,6 +135,10 @@ function MediaDialogBody({ media, onClose, onChanged }: Omit<DialogProps, "item"
                   {media.durationSec ? `, ${formatDuration(media.durationSec)}` : ""}, {formatBytes(media.sizeBytes)}
                 </DialogDescription>
               </div>
+
+              {largeVideoNote(media) && (
+                <p className="rounded-md border border-haldi/40 bg-[#fdf6e7] px-3 py-2 text-sm text-[#6b4600]">{largeVideoNote(media)}</p>
+              )}
 
               {media.status === "FAILED" && (
                 <div className="rounded-md border border-destructive/25 bg-destructive/[0.06] p-3 text-sm">

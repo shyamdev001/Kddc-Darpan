@@ -1,5 +1,13 @@
 import { BadGatewayException, BadRequestException, Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
-import { ONLINE_WINDOW_MS, hoursOn, type AlertEntry, type AlertSettingsValue, type AlertsResponse } from '@darpan/shared';
+import {
+  ONLINE_WINDOW_MS,
+  SUMMARY_EXPIRY_DAYS,
+  SUMMARY_LOW_STORAGE_MB,
+  hoursOn,
+  type AlertEntry,
+  type AlertSettingsValue,
+  type AlertsResponse,
+} from '@darpan/shared';
 import { AuditService } from '../audit/audit.service';
 import type { AuthUser } from '../auth/auth.types';
 import { isHeadOffice, screenScope } from '../auth/scope';
@@ -18,6 +26,10 @@ export const EMAIL_GAP_MS = 60 * 60_000;
 const IST_TIME = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit', hour12: true });
 const IST_DAY_TIME = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true });
 const IST_DATE = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }); // yyyy-mm-dd
+const IST_HHMM = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }); // 09:30
+const IST_DAY = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short' });
+/** In the daily summary, a screen silent this long is listed apart: it was not just switched off for the night. */
+const SILENT_LONG_MS = 24 * 3_600_000;
 
 const alertInclude = { screen: { select: { id: true, name: true, branch: { select: { name: true } } } } } as const;
 
@@ -81,6 +93,7 @@ export class AlertsService implements OnModuleInit, OnModuleDestroy {
       offlineAfterMin: row.offlineAfterMin,
       recipients: row.recipients,
       window: { days: row.daysOfWeek, on: row.onTime, off: row.offTime, closedSaturdays: row.closedSaturdays },
+      dailySummary: { enabled: row.dailySummary, at: row.dailySummaryAt },
     };
   }
 
@@ -94,6 +107,8 @@ export class AlertsService implements OnModuleInit, OnModuleDestroy {
       onTime: dto.window.on,
       offTime: dto.window.off,
       closedSaturdays: [...new Set(dto.window.closedSaturdays)].sort((a, b) => a - b),
+      dailySummary: dto.dailySummary.enabled,
+      dailySummaryAt: dto.dailySummary.at,
     };
     await this.prisma.alertSettings.upsert({ where: { id: 1 }, create: { id: 1, ...data }, update: data });
     await this.audit.log({ userId: user.id, action: 'alert_settings.update', entityType: 'AlertSettings', entityId: '1', details: data, ipAddress: ip });
@@ -151,6 +166,11 @@ export class AlertsService implements OnModuleInit, OnModuleDestroy {
       await this.evaluate(now);
     } catch (err) {
       this.logger.error('Offline check failed', err as Error);
+    }
+    try {
+      await this.dailySummaryDue(now);
+    } catch (err) {
+      this.logger.error('Daily summary failed', err as Error);
     } finally {
       this.running = false;
     }
@@ -280,6 +300,100 @@ export class AlertsService implements OnModuleInit, OnModuleDestroy {
     }
     lines.push(`See all alerts: ${this.link()}`);
     return { subject: `KDCC Darpan: ${parts.join(', ')}${mass ? ' (check the server)' : ''}`, text: lines.join('\n') };
+  }
+
+  // ---- Daily summary (once a day, at the set India time) ----
+
+  /** Sends today's summary if it is time and it has not gone yet. True if it was sent now. */
+  async dailySummaryDue(now = new Date()): Promise<boolean> {
+    const row = await this.prisma.alertSettings.findUnique({ where: { id: 1 } });
+    if (!row?.dailySummary || !row.recipients.length) return false;
+    const today = IST_DATE.format(now);
+    if (row.lastSummaryOn === today || IST_HHMM.format(now) < row.dailySummaryAt) return false;
+    // Claim today's summary first, so two checks (or two servers) never send it twice.
+    const claimed = await this.prisma.alertSettings.updateMany({
+      where: { id: 1, OR: [{ lastSummaryOn: null }, { lastSummaryOn: { not: today } }] },
+      data: { lastSummaryOn: today },
+    });
+    if (claimed.count !== 1) return false;
+    try {
+      await this.mail.send({ to: row.recipients, ...(await this.dailySummary(now)) });
+      return true;
+    } catch (err) {
+      // Give the claim back: the next check, a minute later, tries again.
+      await this.prisma.alertSettings.update({ where: { id: 1 }, data: { lastSummaryOn: row.lastSummaryOn } });
+      this.logger.error(`Daily summary not sent, will retry: ${(err as Error).message}`);
+      return false;
+    }
+  }
+
+  /**
+   * The summary text. A screen is "offline" only while it should be on (as for alerts), and one
+   * silent for over a day is listed apart, so a morning summary is not a list of TVs still asleep.
+   */
+  async dailySummary(now = new Date()): Promise<{ subject: string; text: string }> {
+    const settings = await this.settings();
+    const cutoff = now.getTime() - settings.offlineAfterMin * 60_000;
+    const screens = await this.prisma.screen.findMany({
+      where: { status: { not: 'PENDING' } },
+      select: {
+        id: true,
+        name: true,
+        branchId: true,
+        lastSeenAt: true,
+        pairedAt: true,
+        createdAt: true,
+        storageFreeMb: true,
+        downloadError: true,
+        branch: { select: { name: true, talukaId: true, taluka: { select: { regionId: true } } } },
+      },
+    });
+    const hours = await this.resolver.hoursMany(screens);
+    const line = (s: (typeof screens)[number]) => ({ name: s.name ?? 'Unnamed screen', branch: s.branch?.name ?? NO_BRANCH });
+    const seen = (s: (typeof screens)[number]) => s.lastSeenAt ?? s.pairedAt ?? s.createdAt;
+
+    const silent = screens.filter((s) => now.getTime() - seen(s).getTime() >= SILENT_LONG_MS);
+    const silentIds = new Set(silent.map((s) => s.id));
+    const offline = screens.filter(
+      (s) => !silentIds.has(s.id) && seen(s).getTime() < cutoff && hoursOn(hours.get(s.id)?.hours ?? settings.window, now),
+    );
+    const lowStorage = screens.filter((s) => s.storageFreeMb !== null && s.storageFreeMb < SUMMARY_LOW_STORAGE_MB);
+    const troubled = screens.filter((s) => s.downloadError && !silentIds.has(s.id));
+    const expiring = await this.prisma.media.findMany({
+      where: { status: 'READY', endDate: { gte: now, lt: new Date(now.getTime() + SUMMARY_EXPIRY_DAYS * 86_400_000) } },
+      select: { displayName: true, endDate: true },
+      orderBy: { endDate: 'asc' },
+    });
+
+    const lines: string[] = [`Good morning. KDCC Darpan on ${IST_DAY.format(now)}: ${screens.length} screen${screens.length === 1 ? '' : 's'} paired.`, ''];
+    const list = (title: string, items: (Line & { note: string })[]) => {
+      if (!items.length) return;
+      lines.push(`${title} (${items.length}):`);
+      for (const [branch, group] of byBranch(items)) {
+        lines.push(`  ${branch}`);
+        for (const i of group) lines.push(`    - ${i.name}${i.note}`);
+      }
+      lines.push('');
+    };
+    list('Offline now, should be on', offline.map((s) => ({ ...line(s), note: `, last heard ${IST_TIME.format(seen(s))}` })));
+    list('Not heard from for more than a day', silent.map((s) => ({ ...line(s), note: `, last heard ${IST_DAY_TIME.format(seen(s))}` })));
+    list('Download problems', troubled.map((s) => ({ ...line(s), note: `: ${s.downloadError}` })));
+    list('Low on storage', lowStorage.map((s) => ({ ...line(s), note: `, ${s.storageFreeMb} MB free` })));
+    if (expiring.length) {
+      lines.push(`Ads ending in the next ${SUMMARY_EXPIRY_DAYS} days (${expiring.length}):`);
+      for (const m of expiring) lines.push(`  - ${m.displayName}, last day ${IST_DAY.format(new Date(m.endDate!.getTime() - 1))}`);
+      lines.push('');
+    }
+
+    const parts: string[] = [];
+    if (offline.length) parts.push(`${offline.length} offline`);
+    if (silent.length) parts.push(`${silent.length} silent over a day`);
+    if (troubled.length) parts.push(`${troubled.length} with download problems`);
+    if (lowStorage.length) parts.push(`${lowStorage.length} low on storage`);
+    if (expiring.length) parts.push(`${expiring.length} ad${expiring.length === 1 ? '' : 's'} ending soon`);
+    if (!parts.length) lines.push('All clear: every screen that should be on is checking in, and nothing needs attention.', '');
+    lines.push(`Dashboard: ${this.link().replace(/\/alerts$/, '')}`);
+    return { subject: `KDCC Darpan daily summary: ${parts.length ? parts.join(', ') : 'all clear'}`, text: lines.join('\n') };
   }
 
   private link(): string {

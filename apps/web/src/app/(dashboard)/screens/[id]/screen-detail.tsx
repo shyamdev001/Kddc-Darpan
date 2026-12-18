@@ -28,6 +28,7 @@ import { PairScreenButton } from "../pair-screen-dialog";
 import { ScreenGlyph, ScreenStatusText } from "../screen-glyph";
 import { SOURCE_TEXT } from "../screen-list";
 import { describeHours, describeSlot } from "../../schedules/format";
+import { PreviewCard } from "./preview-card";
 import { RemoteCard } from "./remote-card";
 import { ReplaceTv } from "./replace-tv";
 
@@ -97,6 +98,10 @@ export function ScreenDetailView() {
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="grid gap-6">
           <PlaylistCard screen={screen} onSaved={accept} canEdit={canEdit} />
+          <PreviewCard
+            screenId={screen.id}
+            version={JSON.stringify([screen.branch?.id, screen.playlist, screen.ownPlaylistId, screen.fallbackPlaylist, screen.scheduled, screen.hours])}
+          />
           {canEdit && (
             <SettingsCard key={screen.id + screen.name + screen.branch?.id + screen.orientation} screen={screen} onSaved={accept} />
           )}

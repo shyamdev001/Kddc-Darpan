@@ -11,7 +11,14 @@ export interface AlertSettingsValue {
   recipients: string[];
   /** For screens without display hours: only alert inside this window (India time). */
   window: DisplayHoursValue;
+  /** One email a day to the same addresses: offline screens, ads expiring soon, low storage. */
+  dailySummary: { enabled: boolean; at: string };
 }
+
+/** Ads ending within this many days are listed in the daily summary. */
+export const SUMMARY_EXPIRY_DAYS = 3;
+/** A screen with less free storage than this is listed in the daily summary. */
+export const SUMMARY_LOW_STORAGE_MB = 1024;
 
 export interface AlertEntry {
   id: string;

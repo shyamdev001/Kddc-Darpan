@@ -129,7 +129,7 @@ function displaySize(stream: ProbeStream) {
  * level 4.0, at most 1920x1080 (portrait 1080x1920), constant frame rate of at most 30, 8-bit 4:2:0,
  * bitrate capped, a keyframe every 2 s (quick mid-way starts for screens kept in step), AAC 48 kHz.
  */
-export const VIDEO_PROFILE = { level: 40, maxFps: 30, maxrate: '8M', bufsize: '16M', keyframeSec: 2, audioRate: 48_000 } as const;
+export const VIDEO_PROFILE = { level: 40, maxFps: 30, maxrate: '5M', bufsize: '10M', keyframeSec: 2, audioRate: 48_000 } as const;
 
 const STANDARD_RATES: [string, number][] = [
   ['15', 15],

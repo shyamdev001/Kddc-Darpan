@@ -1,6 +1,6 @@
 import { MAX_PLAYLOG_BATCH } from '@darpan/shared';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsBoolean, IsInt, IsISO8601, IsOptional, IsUUID, Matches, Max, Min, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsOptional, IsUUID, Matches, Max, Min, ValidateNested } from 'class-validator';
 
 export class PlayLogEntryDto {
   @IsUUID()
@@ -53,4 +53,9 @@ export class PlayReportQueryDto {
   @IsOptional()
   @IsUUID()
   mediaId?: string;
+
+  /** Export only: plain CSV (default) or a formatted Excel workbook. */
+  @IsOptional()
+  @IsIn(['csv', 'xlsx'])
+  format?: 'csv' | 'xlsx';
 }

@@ -1,10 +1,18 @@
-import { MAX_ALERT_RECIPIENTS, OFFLINE_AFTER_CHOICES } from '@darpan/shared';
+import { MAX_ALERT_RECIPIENTS, OFFLINE_AFTER_CHOICES, TIME_RE } from '@darpan/shared';
 import { Transform, Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsBoolean, IsEmail, IsIn, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsEmail, IsIn, Matches, ValidateNested } from 'class-validator';
 import { DisplayHoursDto } from '../schedules/schedule.dto';
 
 const tidyEmails = ({ value }: { value: unknown }) =>
   Array.isArray(value) ? [...new Set(value.map((v) => (typeof v === 'string' ? v.trim().toLowerCase() : v)).filter((v) => v !== ''))] : value;
+
+export class DailySummaryDto {
+  @IsBoolean()
+  enabled!: boolean;
+
+  @Matches(TIME_RE, { message: 'Times look like 09:30' })
+  at!: string;
+}
 
 export class UpdateAlertSettingsDto {
   @IsBoolean()
@@ -22,4 +30,8 @@ export class UpdateAlertSettingsDto {
   @ValidateNested()
   @Type(() => DisplayHoursDto)
   window!: DisplayHoursDto;
+
+  @ValidateNested()
+  @Type(() => DailySummaryDto)
+  dailySummary!: DailySummaryDto;
 }

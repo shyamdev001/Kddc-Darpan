@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import type { BranchOption, PlayReport } from "@darpan/shared";
-import { Download, X } from "lucide-react";
+import { Download, Printer, X } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -125,7 +125,7 @@ function Report({ today }: { today: string }) {
 
   return (
     <div className="grid gap-6">
-      <section aria-label="Filters" className="flex flex-wrap items-end gap-3 rounded-xl border bg-card p-4 sm:p-5">
+      <section aria-label="Filters" className="flex flex-wrap items-end gap-3 rounded-xl border bg-card p-4 sm:p-5 print:hidden">
         <div className="grid gap-2">
           <Label htmlFor="rep-period">Period</Label>
           <NativeSelect id="rep-period" value={period} onChange={(e) => {
@@ -167,15 +167,49 @@ function Report({ today }: { today: string }) {
         </div>
         {screen && <Chip label={`Screen: ${screen.name}`} onClear={() => setScreen(null)} />}
         {ad && <Chip label={`Ad: ${ad.name}`} onClear={() => setAd(null)} />}
-        <a
-          href={canExport ? `/api/reports/plays/export?${query}` : undefined}
-          aria-disabled={!canExport}
-          className={cn(buttonVariants({ variant: "outline" }), "ml-auto h-10 px-3", !canExport && "pointer-events-none opacity-50")}
-        >
-          <Download data-icon="inline-start" />
-          Download for Excel
-        </a>
+        <div className="ml-auto flex flex-wrap gap-2">
+          <a
+            href={canExport ? `/api/reports/plays/export?${query}&format=xlsx` : undefined}
+            aria-disabled={!canExport}
+            className={cn(buttonVariants({ variant: "outline" }), "h-10 px-3", !canExport && "pointer-events-none opacity-50")}
+          >
+            <Download data-icon="inline-start" />
+            Excel
+          </a>
+          <a
+            href={canExport ? `/api/reports/plays/export?${query}` : undefined}
+            aria-disabled={!canExport}
+            title="Plain rows, for other programs"
+            className={cn(buttonVariants({ variant: "outline" }), "h-10 px-3", !canExport && "pointer-events-none opacity-50")}
+          >
+            <Download data-icon="inline-start" />
+            CSV
+          </a>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            disabled={!canExport}
+            title="Print, or choose Save as PDF in the print window"
+            className={cn(buttonVariants({ variant: "outline" }), "h-10 px-3")}
+          >
+            <Printer data-icon="inline-start" />
+            Print or PDF
+          </button>
+        </div>
       </section>
+
+      {report && (
+        <header className="hidden print:block">
+          <p className="font-heading text-2xl font-semibold">KDCC Darpan: proof of play</p>
+          <p className="mt-1 text-sm">
+            {report.from === report.to ? report.from : `${report.from} to ${report.to}`}
+            {branchId && `, branch: ${branches.find((b) => b.id === branchId)?.name ?? ""}`}
+            {screen && `, screen: ${screen.name}`}
+            {ad && `, ad: ${ad.name}`}
+            {!branchId && !screen && !ad && ", all screens and ads"}. Printed {new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}.
+          </p>
+        </header>
+      )}
 
       {badRange ? (
         <p className="text-destructive">Pick a start date on or before the end date.</p>

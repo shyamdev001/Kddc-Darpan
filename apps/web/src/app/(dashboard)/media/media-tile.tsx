@@ -1,6 +1,6 @@
 "use client";
 
-import type { MediaItem } from "@darpan/shared";
+import { largeVideoNote, type MediaItem } from "@darpan/shared";
 import { AlertTriangle, Film, ImageIcon, Loader2 } from "lucide-react";
 import { formatBytes, formatDuration, scheduleOf } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -60,6 +60,11 @@ export function MediaTile({ item, onOpen }: { item: MediaItem; onOpen: () => voi
               )}
             >
               {schedule.label}
+            </span>
+          )}
+          {largeVideoNote(item) && (
+            <span className="absolute bottom-2 left-2 rounded bg-haldi px-1.5 py-0.5 text-xs font-medium text-ink" title={largeVideoNote(item) ?? undefined}>
+              Large: slow to reach TVs
             </span>
           )}
           {item.defaultSlide && (

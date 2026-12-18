@@ -486,6 +486,11 @@ model AlertSettings {
   onTime          String   @default("10:00")
   offTime         String   @default("17:30")
   closedSaturdays Int[]    @default([2, 4])
+  /// Daily summary email (offline screens, ads expiring, low storage) at this India time.
+  dailySummary    Boolean  @default(true)
+  dailySummaryAt  String   @default("10:30")
+  /// India date (yyyy-mm-dd) of the last summary sent, so it goes once a day, also across restarts.
+  lastSummaryOn   String?
   updatedAt       DateTime @updatedAt
 }
 
