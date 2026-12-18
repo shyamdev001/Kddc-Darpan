@@ -83,6 +83,20 @@ class DownloaderTest {
     }
 
     @Test
+    fun postersComeBeforeBigVideos_afterTheBroadcastAndTheDefaultSlide() {
+        val m = Manifest(
+            version = "1",
+            items = listOf(item("video-54mb", 54_000_000), item("slide", 300_000), item("poster-a", 70_000), item("video-10mb", 10_000_000), item("poster-b", 70_000)),
+            fallbackMediaId = "slide",
+            broadcast = ManifestBroadcast(id = "b1", kind = "MEDIA", media = item("urgent", 20_000_000)),
+        )
+        assertEquals(
+            listOf("urgent", "slide", "poster-a", "poster-b", "video-10mb", "video-54mb"),
+            Downloader.downloadOrder(m).map { it.sha256 },
+        )
+    }
+
+    @Test
     fun filesAlreadyOnTheTv_areNotFetchedAgain() {
         stored += "poster-a"
         val d = downloader { true }

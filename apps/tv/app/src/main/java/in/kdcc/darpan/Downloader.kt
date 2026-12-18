@@ -109,7 +109,7 @@ class Downloader(
 
     /** One pass over [m]'s files. Stops early, with no clean-up, when a newer manifest arrived. */
     private suspend fun process(m: Manifest) {
-        val files = (listOfNotNull(m.broadcast?.media) + m.items).distinctBy { it.sha256 }
+        val files = downloadOrder(m)
         var ready = files.count(has)
         var lastError: String? = null
         summary = DownloadSummary(ready, files.size, summary.lastError)
@@ -157,7 +157,18 @@ class Downloader(
 
     private fun keepFor(files: List<ManifestItem>): Set<String> = files.map { it.sha256 }.toSet() + keepAlso()
 
-    private companion object {
-        const val ATTEMPTS = 3
+    companion object {
+        private const val ATTEMPTS = 3
+
+        /**
+         * The order files are fetched in: a broadcast's file first, then the default slide, then the
+         * rest smallest first. Posters (about 0.1 MB) are on screen within seconds; a 50 MB video
+         * no longer holds them up on a slow link. Same size keeps playlist order.
+         */
+        fun downloadOrder(m: Manifest): List<ManifestItem> {
+            val fallback = m.items.firstOrNull { it.mediaId == m.fallbackMediaId }
+            val rest = m.items.filter { it !== fallback }.sortedBy { it.size }
+            return (listOfNotNull(m.broadcast?.media, fallback) + rest).distinctBy { it.sha256 }
+        }
     }
 }
