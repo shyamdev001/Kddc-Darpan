@@ -9,7 +9,7 @@ import { join } from 'path';
 import sharp from 'sharp';
 import { spawnSync } from 'child_process';
 import { FFMPEG, FFPROBE } from '../src/media/media.constants';
-import { outputRate, plainColours, profileProblem, transcodeImage, transcodeVideo, videoFilters, type Probe } from '../src/media/transcode';
+import { outputRate, plainColours, profileProblem, safeContainer, transcodeImage, transcodeVideo, videoFilters, type Probe } from '../src/media/transcode';
 
 const hasFfmpeg = !spawnSync(FFMPEG, ['-version']).error && !spawnSync(FFPROBE, ['-version']).error;
 const noFfmpeg = hasFfmpeg ? false : 'FFmpeg is not installed here';
@@ -142,4 +142,30 @@ describe('every video ends up in the one safe profile (DC2)', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+});
+
+describe('uploaded files cannot make FFmpeg read other files (SEC4)', () => {
+  it('accepts only our container formats', () => {
+    assert.equal(safeContainer('mov,mp4,m4a,3gp,3g2,mj2'), true);
+    assert.equal(safeContainer('matroska,webm'), true);
+    for (const f of ['hls', 'concat', 'image2', 'mpegts', 'tty', undefined]) assert.equal(safeContainer(f), false, String(f));
+  });
+
+  for (const [name, body] of [
+    ['an HLS playlist', (secret: string) => `#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:10,\nfile:${secret.replace(/\\/g, '/')}\n#EXT-X-ENDLIST\n`],
+    ['a concat list', (secret: string) => `ffconcat version 1.0\nfile '${secret.replace(/\\/g, '/')}'\n`],
+  ] as const) {
+    it(`refuses ${name} renamed .mp4`, { skip: noFfmpeg, timeout: 60_000 }, async () => {
+      const dir = work();
+      try {
+        const secret = join(dir, 'secret.env');
+        writeFileSync(secret, 'JWT_SECRET=do-not-leak\n');
+        const input = join(dir, 'upload.mp4');
+        writeFileSync(input, body(secret));
+        await assert.rejects(transcodeVideo(input, dir, 'evil'), /not an MP4, MOV or WebM video/);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  }
 });

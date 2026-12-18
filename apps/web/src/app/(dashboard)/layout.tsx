@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { BrandMark } from "@/components/brand";
 import { ConfirmProvider } from "@/components/confirm-dialog";
+import { StepUpPrompt } from "@/components/step-up-prompt";
 import { SessionGate } from "./session-gate";
 import { SidebarNavFallback } from "./sidebar-nav";
 import { UserMenu } from "./user-menu";
@@ -38,6 +39,7 @@ export default function DashboardLayout({ children }: LayoutProps<"/">) {
           <ConfirmProvider>
             <SessionGate>{children}</SessionGate>
           </ConfirmProvider>
+          <StepUpPrompt />
         </Suspense>
       </main>
     </div>

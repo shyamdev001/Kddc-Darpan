@@ -15,6 +15,7 @@ import {
 } from './place.dto';
 import { BranchImportService } from './branch-import.service';
 import { PlacesService } from './places.service';
+import { StepUpService } from '../auth/step-up.service';
 
 /** Regions, talukas and branches, and the playlist set at each level. GET /branches (a flat list) lives in screens. */
 @Controller()
@@ -22,6 +23,7 @@ export class PlacesController {
   constructor(
     private readonly places: PlacesService,
     private readonly importer: BranchImportService,
+    private readonly stepUp: StepUpService,
   ) {}
 
   @Get('places')
@@ -32,7 +34,8 @@ export class PlacesController {
 
   @Put('places/playlist')
   @Roles('HO_ADMIN')
-  setPlaylist(@Body() dto: SetPlacePlaylistDto, @CurrentUser() user: AuthUser, @Req() req: Request) {
+  async setPlaylist(@Body() dto: SetPlacePlaylistDto, @CurrentUser() user: AuthUser, @Req() req: Request) {
+    if (dto.level === 'ALL') await this.stepUp.confirmAll(user, req, 'the playlist for All');
     return this.places.setPlaylist(dto.level, dto.id, dto.playlistId, user, req.ip);
   }
 

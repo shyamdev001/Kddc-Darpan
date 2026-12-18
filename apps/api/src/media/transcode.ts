@@ -95,11 +95,26 @@ export interface ProbeStream {
 }
 export interface Probe {
   streams: ProbeStream[];
-  format: { duration?: string };
+  format: { duration?: string; format_name?: string };
+}
+
+/**
+ * Input rules for every ffprobe and FFmpeg run (SEC4). An uploaded "video" can really be an HLS or
+ * concat playlist that names other files: FFmpeg would read them (the server's .env, say) into a
+ * video that then plays on every TV. Only local files, and only the container formats we accept
+ * as uploads (.mp4 .mov .m4v .webm, and Matroska for our own tests), may be opened.
+ */
+export const VIDEO_DEMUXERS = ['mov', 'mp4', 'm4a', '3gp', '3g2', 'mj2', 'matroska', 'webm'] as const;
+export const SAFE_INPUT = ['-protocol_whitelist', 'file', '-format_whitelist', VIDEO_DEMUXERS.join(',')] as const;
+
+/** ffprobe's format_name ("mov,mp4,m4a,3gp,3g2,mj2", "matroska,webm") is one of ours. */
+export function safeContainer(formatName: string | undefined): boolean {
+  if (!formatName) return false;
+  return formatName.split(',').every((f) => (VIDEO_DEMUXERS as readonly string[]).includes(f));
 }
 
 async function probe(path: string): Promise<Probe> {
-  const out = await run(FFPROBE, ['-v', 'error', '-print_format', 'json', '-show_streams', '-show_format', path], 120_000);
+  const out = await run(FFPROBE, ['-v', 'error', ...SAFE_INPUT, '-print_format', 'json', '-show_streams', '-show_format', path], 120_000);
   return JSON.parse(out) as Probe;
 }
 
@@ -171,8 +186,9 @@ export function profileProblem(out: Probe, bw: number, bh: number): string | nul
 
 export async function transcodeVideo(input: string, workDir: string, id: string): Promise<TranscodeResult> {
   const info = await probe(input).catch(() => null);
-  const video = info?.streams.find((s) => s.codec_type === 'video');
-  if (!info || !video) throw new Error('This file has no playable video track.');
+  if (!info || !safeContainer(info.format.format_name)) throw new Error('This file is not an MP4, MOV or WebM video.');
+  const video = info.streams.find((s) => s.codec_type === 'video');
+  if (!video) throw new Error('This file has no playable video track.');
 
   const { w, h } = displaySize(video);
   const { w: bw, h: bh } = box(w, h);
@@ -181,6 +197,7 @@ export async function transcodeVideo(input: string, workDir: string, id: string)
 
   await run(FFMPEG, [
     '-hide_banner', '-y',
+    ...SAFE_INPUT,
     '-i', input,
     '-map', '0:v:0', '-map', '0:a:0?',
     '-vf', videoFilters(video, bw, bh),
@@ -206,7 +223,7 @@ export async function transcodeVideo(input: string, workDir: string, id: string)
   // Thumbnail from 1 s in (or the middle of very short clips).
   const framePath = join(workDir, `${id}.frame.png`);
   const thumbPath = join(workDir, `${id}.thumb.webp`);
-  await run(FFMPEG, ['-hide_banner', '-y', '-ss', String(Math.min(1, duration / 2)), '-i', outPath, '-frames:v', '1', framePath], 120_000);
+  await run(FFMPEG, ['-hide_banner', '-y', ...SAFE_INPUT, '-ss', String(Math.min(1, duration / 2)), '-i', outPath, '-frames:v', '1', framePath], 120_000);
   await sharp(framePath).resize({ width: THUMB_MAX, height: THUMB_MAX, fit: 'inside' }).webp({ quality: 78 }).toFile(thumbPath);
   await rm(framePath, { force: true });
 

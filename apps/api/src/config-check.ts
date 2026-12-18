@@ -4,6 +4,8 @@
  * download its ads from "localhost" and never gets them. Better to refuse to start, with a clear list.
  */
 
+import { loadSigner } from './screens/manifest-signing';
+
 type Env = Record<string, string | undefined>;
 
 export interface ConfigReport {
@@ -47,6 +49,19 @@ export function checkProductionConfig(env: Env = process.env): ConfigReport {
   if (Buffer.from(env.TOTP_ENCRYPTION_KEY ?? '', 'base64').length !== 32) {
     problems.push('TOTP_ENCRYPTION_KEY must be 32 random bytes in base64 (openssl rand -base64 32).');
   }
+
+  // SEC1: TVs built with our public key refuse unsigned manifests, so a server without the key
+  // would leave every screen on its old content.
+  const signKey = (env.MANIFEST_SIGNING_KEY ?? '').trim();
+  if (!signKey) problems.push('MANIFEST_SIGNING_KEY is not set. TVs check every manifest against it (make one: npm run keys:manifest -w @darpan/api).');
+  else {
+    try {
+      loadSigner(signKey);
+    } catch (e) {
+      problems.push((e as Error).message);
+    }
+  }
+  if (env.CONFIRM_ALL_BRANCHES === 'off') warnings.push('CONFIRM_ALL_BRANCHES=off: changes that reach every branch go ahead without a fresh code from the app.');
 
   const storage = env.STORAGE_DRIVER ?? 'local';
   if (storage === 'local' && !env.STORAGE_LOCAL_DIR) problems.push('STORAGE_LOCAL_DIR is not set.');

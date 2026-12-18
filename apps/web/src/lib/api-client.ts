@@ -1,11 +1,18 @@
+import { askForCode } from "@/components/step-up-prompt";
 import { goToSignInExpired } from "./session-expired";
 
 /** Browser-side JSON call to the API (same origin via the Next.js rewrite). Throws with the API's message. */
 export async function apiFetch<T = unknown>(path: string, init: RequestInit = {}): Promise<T> {
-  const res = await fetch(path, {
-    ...init,
-    headers: init.body ? { "content-type": "application/json", ...init.headers } : init.headers,
-  });
+  let res = await send(path, init);
+  // Changes that reach every branch need a fresh code from the authenticator app (SEC6): ask, and
+  // send the same request again with it. A wrong code asks again, up to three times.
+  for (let tries = 0; res.status === 428 && tries < 3; tries++) {
+    const asked = (await res.clone().json().catch(() => null)) as { code?: string; message?: string } | null;
+    if (asked?.code !== "STEP_UP") break;
+    const code = await askForCode(asked.message ?? "This reaches every branch. Enter a code from your authenticator app.");
+    if (!code) throw new Error("Not changed: no code was entered.");
+    res = await send(path, init, code);
+  }
   if (res.status === 401) {
     goToSignInExpired();
     throw new Error("Your session ended.");
@@ -22,4 +29,11 @@ export async function apiFetch<T = unknown>(path: string, init: RequestInit = {}
     throw new Error(Array.isArray(message) ? message[0] : (message ?? `Request failed (error ${res.status}).`));
   }
   return body as T;
+}
+
+function send(path: string, init: RequestInit, confirmCode?: string): Promise<Response> {
+  const headers = new Headers(init.headers);
+  if (init.body && !headers.has("content-type")) headers.set("content-type", "application/json");
+  if (confirmCode) headers.set("x-confirm-code", confirmCode);
+  return fetch(path, { ...init, headers });
 }

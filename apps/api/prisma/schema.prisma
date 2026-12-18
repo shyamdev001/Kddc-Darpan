@@ -468,6 +468,14 @@ model KioskSettings {
   updatedAt     DateTime  @updatedAt
 }
 
+/// Security settings (one row, id 1).
+model SecuritySettings {
+  id          Int      @id @default(1)
+  /// Hosts allowed for direct live-stream links (SEC5); YouTube is always allowed. Super admin only.
+  streamHosts String[] @default([])
+  updatedAt   DateTime @updatedAt
+}
+
 model AlertSettings {
   id              Int      @id @default(1)
   enabled         Boolean  @default(true)

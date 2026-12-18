@@ -12,6 +12,7 @@
     "db:deploy": "prisma migrate deploy",
     "db:seed": "prisma db seed",
     "db:studio": "prisma studio",
+    "keys:manifest": "node scripts/manifest-key.mjs",
     "test": "node -e \"require('fs').rmSync('dist-test',{recursive:true,force:true})\" && tsc -p tsconfig.test.json && node dist-test/test/prepare-db.js && node --test --test-concurrency=1 --test-reporter=spec \"dist-test/test/**/*.test.js\""
   },
   "dependencies": {

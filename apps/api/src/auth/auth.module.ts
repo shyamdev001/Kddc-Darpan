@@ -1,12 +1,15 @@
-import { Module } from '@nestjs/common';
+import { Global, Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { JwtModule } from '@nestjs/jwt';
 import { jwtSecret, sessionTtlHours } from './auth.constants';
 import { AuthController } from './auth.controller';
 import { AuthGuard } from './auth.guard';
 import { AuthService } from './auth.service';
+import { StepUpService } from './step-up.service';
 import { TwoFactorService } from './two-factor.service';
 
+// Global: StepUpService guards changes that reach every branch, in several modules (SEC6).
+@Global()
 @Module({
   imports: [
     JwtModule.registerAsync({
@@ -18,8 +21,8 @@ import { TwoFactorService } from './two-factor.service';
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, TwoFactorService, { provide: APP_GUARD, useClass: AuthGuard }],
+  providers: [AuthService, TwoFactorService, StepUpService, { provide: APP_GUARD, useClass: AuthGuard }],
   // JwtModule: the dashboard's live channel checks the same session cookie.
-  exports: [TwoFactorService, JwtModule],
+  exports: [TwoFactorService, StepUpService, JwtModule],
 })
 export class AuthModule {}

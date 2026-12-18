@@ -128,3 +128,39 @@ export function isYoutubeHost(url: string): boolean {
     return false;
   }
 }
+
+/**
+ * Stream hosts allowed for direct (.m3u8 / .mp4) live links (SEC5). YouTube is always allowed: its
+ * links are checked down to one video id. A super admin keeps this list; an entry allows that host
+ * and its subdomains ("example.com" also allows "live.example.com").
+ */
+export interface StreamHostsResponse {
+  hosts: string[];
+}
+export const MAX_STREAM_HOSTS = 50;
+
+/** "https://Live.Example.com/x" or "live.example.com." -> "live.example.com"; null if not a host name. */
+export function normalizeStreamHost(input: string): string | null {
+  let h = input.trim().toLowerCase();
+  if (!h) return null;
+  if (/^[a-z]+:\/\//.test(h)) {
+    try {
+      h = new URL(h).hostname;
+    } catch {
+      return null;
+    }
+  }
+  h = h.replace(/\.$/, '');
+  return /^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(h) ? h : null;
+}
+
+/** The link's host is on the list (or a subdomain of an entry). */
+export function streamHostAllowed(url: string, hosts: readonly string[]): boolean {
+  let host: string;
+  try {
+    host = new URL(url).hostname.toLowerCase().replace(/\.$/, '');
+  } catch {
+    return false;
+  }
+  return hosts.some((h) => host === h || host.endsWith('.' + h));
+}

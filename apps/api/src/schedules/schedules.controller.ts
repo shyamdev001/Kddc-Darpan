@@ -4,11 +4,15 @@ import type { AuthUser } from '../auth/auth.types';
 import { CurrentUser, Roles } from '../auth/decorators';
 import { CreateScheduleDto, SetDisplayHoursDto, UpdateScheduleDto } from './schedule.dto';
 import { SchedulesService } from './schedules.service';
+import { StepUpService } from '../auth/step-up.service';
 
 /** Timed playlists (dayparting) and display hours (when screens are on). */
 @Controller()
 export class SchedulesController {
-  constructor(private readonly schedules: SchedulesService) {}
+  constructor(
+    private readonly schedules: SchedulesService,
+    private readonly stepUp: StepUpService,
+  ) {}
 
   @Get('schedules')
   @Roles('HO_ADMIN')
@@ -18,20 +22,23 @@ export class SchedulesController {
 
   @Post('schedules')
   @Roles('HO_ADMIN')
-  create(@Body() dto: CreateScheduleDto, @CurrentUser() user: AuthUser, @Req() req: Request) {
+  async create(@Body() dto: CreateScheduleDto, @CurrentUser() user: AuthUser, @Req() req: Request) {
+    if (dto.level === 'ALL') await this.stepUp.confirmAll(user, req, 'a time slot for All');
     return this.schedules.create(dto, user, req.ip);
   }
 
   @Patch('schedules/:id')
   @Roles('HO_ADMIN')
-  update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateScheduleDto, @CurrentUser() user: AuthUser, @Req() req: Request) {
+  async update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateScheduleDto, @CurrentUser() user: AuthUser, @Req() req: Request) {
+    if (await this.stepUp.scheduleReachesAll(id)) await this.stepUp.confirmAll(user, req, 'changing a time slot for All');
     return this.schedules.update(id, dto, user, req.ip);
   }
 
   @Delete('schedules/:id')
   @Roles('HO_ADMIN')
   @HttpCode(204)
-  remove(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthUser, @Req() req: Request) {
+  async remove(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthUser, @Req() req: Request) {
+    if (await this.stepUp.scheduleReachesAll(id)) await this.stepUp.confirmAll(user, req, 'removing a time slot for All');
     return this.schedules.remove(id, user, req.ip);
   }
 
@@ -43,7 +50,8 @@ export class SchedulesController {
 
   @Put('display-hours')
   @Roles('HO_ADMIN')
-  setHours(@Body() dto: SetDisplayHoursDto, @CurrentUser() user: AuthUser, @Req() req: Request) {
+  async setHours(@Body() dto: SetDisplayHoursDto, @CurrentUser() user: AuthUser, @Req() req: Request) {
+    if (dto.level === 'ALL') await this.stepUp.confirmAll(user, req, 'display hours for All');
     return this.schedules.setHours(dto.level, dto.targetId, dto.hours ?? null, user, req.ip);
   }
 }

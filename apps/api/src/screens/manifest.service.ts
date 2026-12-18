@@ -71,8 +71,9 @@ export class ManifestService implements OnModuleDestroy {
    */
   async forDevice(screenId: string, base: string = downloadBase(), now = Date.now()): Promise<Manifest> {
     const hit = this.cache.get(screenId);
-    if (hit && now < hit.until) return withBase(hit.manifest, base);
-    return withBase(await this.build(screenId), base);
+    const m = hit && now < hit.until ? hit.manifest : await this.build(screenId);
+    // Named for this TV, so a signed manifest of one screen cannot be replayed to another.
+    return { ...withBase(m, base), screenId };
   }
 
   /**

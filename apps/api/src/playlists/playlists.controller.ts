@@ -4,10 +4,14 @@ import type { AuthUser } from '../auth/auth.types';
 import { CurrentUser, Roles } from '../auth/decorators';
 import { CreatePlaylistDto, UpdatePlaylistDto } from './playlist.dto';
 import { PlaylistsService } from './playlists.service';
+import { StepUpService } from '../auth/step-up.service';
 
 @Controller('playlists')
 export class PlaylistsController {
-  constructor(private readonly playlists: PlaylistsService) {}
+  constructor(
+    private readonly playlists: PlaylistsService,
+    private readonly stepUp: StepUpService,
+  ) {}
 
   @Get()
   list() {
@@ -27,7 +31,8 @@ export class PlaylistsController {
 
   @Patch(':id')
   @Roles('HO_ADMIN')
-  update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdatePlaylistDto, @CurrentUser() user: AuthUser, @Req() req: Request) {
+  async update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdatePlaylistDto, @CurrentUser() user: AuthUser, @Req() req: Request) {
+    if (await this.stepUp.playlistReachesAll(id)) await this.stepUp.confirmAll(user, req, 'changing a playlist assigned to All');
     return this.playlists.update(id, dto, user, req.ip);
   }
 
@@ -41,6 +46,7 @@ export class PlaylistsController {
   @Roles('HO_ADMIN')
   @HttpCode(204)
   async remove(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthUser, @Req() req: Request) {
+    if (await this.stepUp.playlistReachesAll(id)) await this.stepUp.confirmAll(user, req, 'deleting a playlist assigned to All');
     await this.playlists.remove(id, user, req.ip);
   }
 }

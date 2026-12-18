@@ -1,5 +1,5 @@
 import { BROADCAST_KINDS, BROADCAST_MESSAGE_MAX, BROADCAST_TITLE_MAX, type BroadcastKind, type PlaylistSource } from '@darpan/shared';
-import { IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, ValidateIf } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, ValidateIf } from 'class-validator';
 
 const LEVELS: PlaylistSource[] = ['ALL', 'REGION', 'TALUKA', 'BRANCH', 'SCREEN'];
 
@@ -53,4 +53,12 @@ export class StartBroadcastDto {
   @Min(1)
   @Max(7 * 24 * 60)
   durationMin?: number;
+}
+
+export class StreamHostsDto {
+  @IsArray()
+  @ArrayMaxSize(50)
+  @IsString({ each: true })
+  @MaxLength(253, { each: true })
+  hosts!: string[];
 }

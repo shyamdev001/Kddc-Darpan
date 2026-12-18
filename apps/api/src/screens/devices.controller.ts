@@ -11,6 +11,7 @@ import { MediaService } from '../media/media.service';
 import { CommandsService } from './commands.service';
 import { DeviceGuard } from './device-auth';
 import { downloadBase, ManifestService } from './manifest.service';
+import { KEY_ID_HEADER, manifestSigner, SIGNATURE_HEADER, signBody } from './manifest-signing';
 import { RegisterDeviceDto } from './screen.dto';
 import { ScreensService } from './screens.service';
 
@@ -39,9 +40,14 @@ export class DevicesController {
 
   @Get('manifest')
   @UseGuards(DeviceGuard)
-  manifest(@Req() req: Request): Promise<Manifest> {
+  async manifest(@Req() req: Request, @Res() res: Response): Promise<void> {
     if (req.screen!.status === 'PENDING') throw new ForbiddenException('Screen is not paired yet');
-    return this.manifests.forDevice(req.screen!.id, downloadBase(req.get('host'), req.protocol));
+    const m: Manifest = await this.manifests.forDevice(req.screen!.id, downloadBase(req.get('host'), req.protocol));
+    // Sent as these exact bytes, signed (SEC1): the TV checks the signature before it parses.
+    const body = JSON.stringify(m);
+    const signer = manifestSigner();
+    if (signer) res.setHeader(SIGNATURE_HEADER, signBody(body, signer)).setHeader(KEY_ID_HEADER, signer.keyId);
+    res.status(200).type('application/json; charset=utf-8').send(body);
   }
 
   /** Media download for TVs. sendFile supports Range, so interrupted downloads can resume. */

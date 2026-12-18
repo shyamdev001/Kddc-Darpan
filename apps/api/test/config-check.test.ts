@@ -1,7 +1,11 @@
 // Production settings are checked before the API starts.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { generateKeyPairSync } from 'node:crypto';
 import { assertProductionConfig, checkProductionConfig } from '../src/config-check';
+
+const p256 = generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+const ed25519 = generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
 
 const good = {
   NODE_ENV: 'production',
@@ -16,6 +20,7 @@ const good = {
   TRUST_PROXY: '172.28.0.0/16',
   MAIL_DRIVER: 'smtp',
   SMTP_HOST: 'smtp.example.com',
+  MANIFEST_SIGNING_KEY: Buffer.from(p256).toString('base64'),
 };
 
 describe('production settings check', () => {
@@ -37,6 +42,9 @@ describe('production settings check', () => {
     ['DATABASE_URL', undefined, 'DATABASE_URL'],
     ['STORAGE_LOCAL_DIR', undefined, 'STORAGE_LOCAL_DIR'],
     ['SMTP_HOST', undefined, 'SMTP_HOST'],
+    ['MANIFEST_SIGNING_KEY', undefined, 'MANIFEST_SIGNING_KEY is not set'],
+    ['MANIFEST_SIGNING_KEY', 'not-a-key', 'not a private key'],
+    ['MANIFEST_SIGNING_KEY', ed25519, 'P-256'],
   ] as const) {
     it(`refuses ${name}=${value ?? '(missing)'}`, () => {
       const env = { ...good, [name]: value };

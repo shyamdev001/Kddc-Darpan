@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { BROADCAST_DEFAULT_MIN, isYoutubeHost, youtubeId, youtubeSupport, type BroadcastEntry, type BroadcastReach, type BroadcastScreenCount, type BroadcastsResponse, type PlaylistSource } from '@darpan/shared';
+import { BROADCAST_DEFAULT_MIN, MAX_STREAM_HOSTS, normalizeStreamHost, streamHostAllowed, type StreamHostsResponse, isYoutubeHost, youtubeId, youtubeSupport, type BroadcastEntry, type BroadcastReach, type BroadcastScreenCount, type BroadcastsResponse, type PlaylistSource } from '@darpan/shared';
 import { AuditService } from '../audit/audit.service';
 import type { AuthUser } from '../auth/auth.types';
 import { ContentEvents } from '../events/content-events';
@@ -75,6 +75,15 @@ export class BroadcastsService {
             'This YouTube link does not point to one video. Open the live video itself, press Share, and paste that link.',
           );
         }
+      } else {
+        // SEC5: a direct stream is never checked by the TVs, so only hosts head office trusts.
+        if (parsed.protocol !== 'https:') throw new BadRequestException('Direct stream links must start with https://');
+        const { hosts } = await this.streamHosts();
+        if (!streamHostAllowed(url, hosts)) {
+          throw new BadRequestException(
+            `${parsed.hostname} is not on the list of allowed stream hosts. A super admin can add it under "Allowed stream hosts" on this page.`,
+          );
+        }
       }
     }
 
@@ -104,6 +113,26 @@ export class BroadcastsService {
     });
     await this.notify(target.screens);
     return this.list();
+  }
+
+  async streamHosts(): Promise<StreamHostsResponse> {
+    const row = await this.prisma.securitySettings.findUnique({ where: { id: 1 }, select: { streamHosts: true } });
+    return { hosts: row?.streamHosts ?? [] };
+  }
+
+  /** Super admin only (see controller), with a fresh code: the list decides what may play on every TV. */
+  async setStreamHosts(input: string[], user: AuthUser, ip?: string): Promise<StreamHostsResponse> {
+    const hosts: string[] = [];
+    for (const raw of input) {
+      const h = normalizeStreamHost(raw);
+      if (!h) throw new BadRequestException(`"${raw.slice(0, 80)}" is not a host name, e.g. live.example.com`);
+      if (!hosts.includes(h)) hosts.push(h);
+    }
+    if (hosts.length > MAX_STREAM_HOSTS) throw new BadRequestException(`At most ${MAX_STREAM_HOSTS} hosts`);
+    const before = (await this.streamHosts()).hosts;
+    await this.prisma.securitySettings.upsert({ where: { id: 1 }, create: { id: 1, streamHosts: hosts }, update: { streamHosts: hosts } });
+    await this.audit.log({ userId: user.id, action: 'security.streamHosts', entityType: 'SecuritySettings', entityId: '1', details: { before, after: hosts }, ipAddress: ip });
+    return { hosts };
   }
 
   async stop(id: string, user: AuthUser, ip?: string): Promise<BroadcastsResponse> {

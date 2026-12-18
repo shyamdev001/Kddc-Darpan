@@ -45,9 +45,9 @@ export async function call<T = any>(
   base: string,
   method: string,
   path: string,
-  opts: { body?: unknown; cookie?: string; token?: string } = {},
+  opts: { body?: unknown; cookie?: string; token?: string; headers?: Record<string, string> } = {},
 ): Promise<Res<T>> {
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = { ...opts.headers };
   if (opts.body !== undefined) headers['content-type'] = 'application/json';
   if (opts.cookie) headers.cookie = opts.cookie;
   if (opts.token) headers.authorization = `Bearer ${opts.token}`;

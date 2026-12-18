@@ -30,6 +30,8 @@ process.env.MAIL_DRIVER = 'console';
 process.env.STORAGE_DRIVER = 'local';
 process.env.STORAGE_LOCAL_DIR = join(tmpdir(), 'darpan-test-media');
 process.env.REQUIRE_2FA = 'off';
+// Changes that reach every branch need a fresh code (SEC6); step-up.e2e.test.ts turns it on.
+process.env.CONFIRM_ALL_BRANCHES = 'off';
 if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) process.env.JWT_SECRET = randomBytes(48).toString('base64url');
 if (!process.env.TOTP_ENCRYPTION_KEY) process.env.TOTP_ENCRYPTION_KEY = randomBytes(32).toString('base64');
 mkdirSync(process.env.STORAGE_LOCAL_DIR, { recursive: true });

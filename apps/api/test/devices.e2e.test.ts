@@ -2,7 +2,7 @@
 import './env';
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createPublicKey, generateKeyPairSync, randomUUID, verify } from 'node:crypto';
 import { PlaylistResolver, screenPlaceSelect } from '../src/screens/playlist-resolver.service';
 import { downloadBase, ManifestService } from '../src/screens/manifest.service';
 import { ScreensService } from '../src/screens/screens.service';
@@ -268,6 +268,30 @@ describe('the files in a manifest', () => {
     assert.equal(downloadBase(undefined, 'http', dev), 'http://localhost:4000');
   });
 
+  it('is signed when the server has a key, over the exact bytes, and names its screen (SEC1)', async () => {
+    const saved = process.env.MANIFEST_SIGNING_KEY;
+    const pair = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    process.env.MANIFEST_SIGNING_KEY = Buffer.from(pair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()).toString('base64');
+    try {
+      t.app.get(ManifestService).invalidate(null);
+      const res = await fetch(`${t.base}/devices/manifest`, { headers: { authorization: `Bearer ${tv.deviceToken}` } });
+      const bytes = Buffer.from(await res.arrayBuffer());
+      const sig = Buffer.from(res.headers.get('x-darpan-signature') ?? '', 'base64');
+      // As the TV holds it: the public key in SPKI DER.
+      const pub = createPublicKey({ key: pair.publicKey.export({ type: 'spki', format: 'der' }), format: 'der', type: 'spki' });
+      assert.equal(verify('sha256', bytes, pub, sig), true);
+      assert.match(res.headers.get('x-darpan-key-id') ?? '', /^[0-9a-f]{16}$/);
+      const tampered = Buffer.from(bytes.toString('utf8').replace(ready.sha256!, '0'.repeat(64)), 'utf8');
+      assert.equal(verify('sha256', tampered, pub, sig), false, 'a changed hash breaks the signature');
+      assert.equal(JSON.parse(bytes.toString('utf8')).screenId, tv.deviceId);
+    } finally {
+      if (saved === undefined) delete process.env.MANIFEST_SIGNING_KEY;
+      else process.env.MANIFEST_SIGNING_KEY = saved;
+    }
+    const unsigned = await fetch(`${t.base}/devices/manifest`, { headers: { authorization: `Bearer ${tv.deviceToken}` } });
+    assert.equal(unsigned.headers.get('x-darpan-signature'), null, 'no key, no signature (development)');
+  });
+
   it('times images by the playlist default and videos by their length', async () => {
     const m = (await manifest(tv)).body;
     const byType = Object.fromEntries(m.items.map((i: { type: string; durationSec: number }) => [i.type, i.durationSec]));
@@ -424,6 +448,32 @@ describe('broadcasts', () => {
     const processing = await createMedia(t.prisma, 'Not yet', { status: 'PROCESSING' });
     assert.equal((await start({ kind: 'MEDIA', level: 'ALL', mediaId: processing.id })).status, 400);
     assert.equal((await active()).length, 0);
+  });
+
+  it('plays direct stream links only from hosts a super admin allowed (SEC5)', async () => {
+    const su = await login(t.base, await createUser(t.prisma, 'SUPER_ADMIN'));
+    const link = (url: string) => start({ kind: 'LINK', level: 'ALL', url });
+    const refused = await link('https://live.example.com/feed.m3u8');
+    assert.equal(refused.status, 400);
+    assert.match(refused.body.message, /not on the list of allowed stream hosts/);
+    assert.match((await link('http://live.example.com/feed.m3u8')).body.message, /https/);
+
+    const setHosts = (cookie: string, hosts: unknown) => call(t.base, 'PUT', '/broadcasts/stream-hosts', { cookie, body: { hosts } });
+    assert.equal((await setHosts(admin, ['example.com'])).status, 403, 'head office admins cannot change the list');
+    assert.equal((await setHosts(su, ['example.com', 'not a host'])).status, 400);
+    const saved = await setHosts(su, ['https://Example.com/anything', 'example.com.']);
+    assert.equal(saved.status, 200);
+    assert.deepEqual(saved.body.hosts, ['example.com']);
+    assert.deepEqual((await call(t.base, 'GET', '/broadcasts/stream-hosts', { cookie: admin })).body.hosts, ['example.com']);
+    assert.ok(await t.prisma.auditLog.findFirst({ where: { action: 'security.streamHosts' } }));
+
+    assert.equal((await link('https://live.example.com/feed.m3u8')).status, 201, 'a subdomain of an allowed host');
+    await stopAll();
+    assert.equal((await link('https://badexample.com/feed.m3u8')).status, 400);
+    assert.equal((await link('https://example.com.evil.net/feed.m3u8')).status, 400);
+    assert.equal((await link('https://youtu.be/dQw4w9WgXcQ')).status, 201, 'YouTube needs no entry');
+    await stopAll();
+    await setHosts(su, []);
   });
 });
 

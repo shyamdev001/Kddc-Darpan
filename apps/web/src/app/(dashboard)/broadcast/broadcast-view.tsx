@@ -6,6 +6,8 @@ import {
   BROADCAST_MESSAGE_MAX,
   BROADCAST_TITLE_MAX,
   isYoutubeHost,
+  normalizeStreamHost,
+  streamHostAllowed,
   youtubeId,
   type BroadcastEntry,
   type BroadcastReach,
@@ -13,8 +15,10 @@ import {
   type BroadcastsResponse,
   type MediaItem,
   type StartBroadcastRequest,
+  type StreamHostsResponse,
 } from "@darpan/shared";
-import { Film, ImageIcon, Link2, Loader2, MessageSquareText, Radio, Square, VolumeX } from "lucide-react";
+import { Film, ImageIcon, Link2, Loader2, MessageSquareText, Radio, ShieldCheck, Square, VolumeX } from "lucide-react";
+import { useSessionUser } from "@/components/session-context";
 import { useConfirm } from "@/components/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -93,6 +97,8 @@ export function BroadcastView() {
       )}
 
       <StartForm onStarted={setData} />
+
+      <StreamHostsCard />
 
       {data && data.recent.length > 0 && (
         <section aria-labelledby="recent-heading" className="grid gap-3">
@@ -199,7 +205,7 @@ function ActiveCard({ b, onChange }: { b: BroadcastEntry; onChange: (d: Broadcas
   );
 }
 
-function linkHint(url: string): { ok: boolean; text: string } | null {
+function linkHint(url: string, hosts: string[] | null): { ok: boolean; text: string } | null {
   const u = url.trim();
   if (!u) return null;
   if (!/^https?:\/\//i.test(u)) return { ok: false, text: "Paste the full link, starting with https://" };
@@ -207,6 +213,10 @@ function linkHint(url: string): { ok: boolean; text: string } | null {
     return youtubeId(u)
       ? { ok: true, text: "YouTube video. Plays in YouTube's own player on the TVs; live videos stay live." }
       : { ok: false, text: "This YouTube link is not one video. Open the live video itself, press Share and paste that link." };
+  }
+  if (!/^https:\/\//i.test(u)) return { ok: false, text: "Direct stream links must start with https://" };
+  if (hosts && !streamHostAllowed(u, hosts)) {
+    return { ok: false, text: "This host is not on the list of allowed stream hosts (below). A super admin can add it." };
   }
   if (/\.m3u8(\?|$)/i.test(u)) return { ok: true, text: "Live stream (HLS). Plays directly on the TVs." };
   return { ok: true, text: "Direct link. The TVs play it as a video or stream (MP4 or HLS work best)." };
@@ -226,6 +236,14 @@ function StartForm({ onStarted }: { onStarted: (d: BroadcastsResponse) => void }
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
   const confirm = useConfirm();
+  const [hosts, setHosts] = useState<string[] | null>(null);
+
+  useEffect(() => {
+    if (kind !== "LINK" || hosts) return;
+    apiFetch<StreamHostsResponse>("/api/broadcasts/stream-hosts")
+      .then((r) => setHosts(r.hosts))
+      .catch(() => setHosts(null));
+  }, [kind, hosts]);
 
   useEffect(() => {
     if (kind !== "MEDIA" || media) return;
@@ -251,7 +269,7 @@ function StartForm({ onStarted }: { onStarted: (d: BroadcastsResponse) => void }
   }, [reachKey, target.level, target.targetId]);
   const youtubeReach = reachKey && reach?.key === reachKey ? reach.data : null;
 
-  const hint = kind === "LINK" ? linkHint(url) : null;
+  const hint = kind === "LINK" ? linkHint(url, hosts) : null;
   const chosen = media?.find((m) => m.id === mediaId) ?? null;
   const ready =
     (target.level === "ALL" || !!target.targetId) &&
@@ -528,5 +546,93 @@ function YoutubeReachNote({ reach }: { reach: BroadcastReach }) {
         </p>
       )}
     </div>
+  );
+}
+
+/**
+ * SEC5: direct live links (.m3u8 / .mp4) play only from these hosts; TVs cannot check a stream, so
+ * the list decides what may play. YouTube links need no entry. Super admins change it, with a code.
+ */
+function StreamHostsCard() {
+  const me = useSessionUser();
+  const superAdmin = me?.role === "SUPER_ADMIN";
+  const [hosts, setHosts] = useState<string[] | null>(null);
+  const [draft, setDraft] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState(false);
+
+  useEffect(() => {
+    apiFetch<StreamHostsResponse>("/api/broadcasts/stream-hosts")
+      .then((r) => {
+        setHosts(r.hosts);
+        setDraft(r.hosts.join("\n"));
+      })
+      .catch((e: Error) => setError(e.message));
+  }, []);
+
+  const lines = draft.split(/[\s,]+/).filter(Boolean);
+  const bad = lines.filter((l) => !normalizeStreamHost(l));
+  const changed = hosts !== null && lines.join("\n") !== hosts.join("\n");
+
+  async function save() {
+    setSaving(true);
+    setError(null);
+    setDone(false);
+    try {
+      const r = await apiFetch<StreamHostsResponse>("/api/broadcasts/stream-hosts", { method: "PUT", body: JSON.stringify({ hosts: lines }) });
+      setHosts(r.hosts);
+      setDraft(r.hosts.join("\n"));
+      setDone(true);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    setSaving(false);
+  }
+
+  return (
+    <section aria-labelledby="hosts-heading" className="rounded-xl border bg-card p-5 sm:p-6">
+      <h2 id="hosts-heading" className="flex items-center gap-2 text-lg font-semibold tracking-tight">
+        <ShieldCheck className="size-5 text-muted-foreground" aria-hidden />
+        Allowed stream hosts
+      </h2>
+      <p className="mt-1 max-w-prose text-sm text-muted-foreground">
+        Direct live links (.m3u8 or .mp4) play only from these hosts, and their subdomains. YouTube links need no entry.
+      </p>
+      {hosts && !superAdmin && (
+        <p className="mt-3 text-sm">{hosts.length ? hosts.join(", ") : "None yet: only YouTube links can be broadcast."}</p>
+      )}
+      {hosts && superAdmin && (
+        <div className="mt-4 grid max-w-md gap-2">
+          <Label htmlFor="stream-hosts">One host per line</Label>
+          <textarea
+            id="stream-hosts"
+            rows={4}
+            value={draft}
+            onChange={(e) => {
+              setDraft(e.target.value);
+              setDone(false);
+            }}
+            placeholder="live.example.com"
+            spellCheck={false}
+            className="rounded-lg border border-input bg-transparent px-3 py-2 text-[15px] outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+          />
+          {bad.length > 0 && <p className="text-sm text-destructive">Not a host name: {bad.join(", ")}</p>}
+          <div className="flex items-center gap-3">
+            <Button onClick={save} disabled={saving || bad.length > 0 || !changed}>
+              {saving && <Loader2 className="size-4 animate-spin" aria-hidden />}
+              Save list
+            </Button>
+            <span className="text-sm text-muted-foreground">Asks for a code from your authenticator app.</span>
+          </div>
+          {done && <p role="status" className="text-sm text-ok">Saved.</p>}
+        </div>
+      )}
+      {error && (
+        <p role="alert" className="mt-3 text-sm text-destructive">
+          {error}
+        </p>
+      )}
+    </section>
   );
 }

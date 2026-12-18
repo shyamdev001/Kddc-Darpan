@@ -98,6 +98,8 @@ export interface PlaySyncReport {
 
 export interface Manifest {
   version: string; // changes whenever content changes
+  /** The screen it was made for; the TV refuses one made for another screen (SEC1). */
+  screenId?: string;
   generatedAt: string; // ISO 8601 UTC
   /** Every file the TV needs (download, verify, keep). */
   items: ManifestItem[];
