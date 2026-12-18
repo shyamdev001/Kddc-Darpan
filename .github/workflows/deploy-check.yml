@@ -49,6 +49,7 @@ jobs:
           WEB_ORIGIN=https://localhost
           JWT_SECRET=$jwt
           TOTP_ENCRYPTION_KEY=$(openssl rand -base64 32)
+          MANIFEST_SIGNING_KEY=$(openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 2>/dev/null | base64 -w0)
           REQUIRE_2FA=off
           SEED_ADMIN_EMAIL=ci-admin@example.com
           SEED_ADMIN_PASSWORD=$admin
