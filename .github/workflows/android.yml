@@ -59,8 +59,10 @@ jobs:
         env:
           DARPAN_KEYSTORE_PASSWORD: ${{ secrets.DARPAN_KEYSTORE_PASSWORD }}
           DARPAN_SERVER_URL: ${{ vars.DARPAN_SERVER_URL }}
+          DARPAN_MANIFEST_KEYS: ${{ vars.DARPAN_MANIFEST_KEYS }}
         run: |
           set -o pipefail
+          [ -n "$DARPAN_MANIFEST_KEYS" ] || echo "::notice::DARPAN_MANIFEST_KEYS is not set: this APK plays manifests without checking their signature. Run npm run keys:manifest -w @darpan/api and set the variable."
           gradle assembleRelease assembleDebug --no-daemon --stacktrace 2>&1 | tee build.log
 
       # Turn Kotlin/Gradle errors into annotations, readable without opening the log.

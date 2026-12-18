@@ -18,6 +18,9 @@ class Prefs(private val context: Context) {
 
     val deviceToken: String? get() = p.getString(KEY_TOKEN, null)
 
+    /** This TV's screen id on the server; signed manifests must name it (SEC1). */
+    val deviceId: String? get() = p.getString(KEY_DEVICE, null)
+
     /** The app build that last ran on this TV, for one-off upgrade steps (K10); 0 before K10. */
     var lastVersionCode: Int
         get() = p.getInt(KEY_LAST_VERSION, 0)

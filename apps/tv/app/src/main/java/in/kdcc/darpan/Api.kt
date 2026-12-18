@@ -25,6 +25,11 @@ class SignInPageException : IOException("a network sign-in or proxy page answere
 fun isWebPage(contentType: String?): Boolean =
     contentType?.substringBefore(';')?.trim()?.equals("text/html", ignoreCase = true) == true
 
+/** A manifest body and the server's signature over it (null when the server sent none). */
+class SignedManifest(val body: ByteArray, val signature: String?) {
+    val raw: String get() = String(body, Charsets.UTF_8)
+}
+
 class Api(private val prefs: Prefs) {
     val http: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -48,8 +53,18 @@ class Api(private val prefs: Prefs) {
         json.decodeFromString(DeviceStatus.serializer(), call(authed("/api/devices/status", token)))
     }
 
-    /** Raw JSON, so exactly what the server sent can be saved for offline use. */
-    suspend fun manifestRaw(): String = withContext(Dispatchers.IO) { call(authed("/api/devices/manifest")) }
+    /**
+     * The manifest exactly as sent (bytes, so the signature covers what the server signed) and its
+     * signature header. Raw, so exactly what the server sent can be saved for offline use.
+     */
+    suspend fun manifestSigned(): SignedManifest = withContext(Dispatchers.IO) {
+        http.newCall(authed("/api/devices/manifest")).execute().use { res ->
+            if (isWebPage(res.header("Content-Type"))) throw SignInPageException()
+            val bytes = res.body?.bytes() ?: ByteArray(0)
+            if (!res.isSuccessful) throw ApiException(res.code, String(bytes, Charsets.UTF_8).take(200))
+            SignedManifest(bytes, res.header(ManifestSignature.HEADER))
+        }
+    }
 
     fun parseManifest(raw: String): Manifest = json.decodeFromString(Manifest.serializer(), raw)
 

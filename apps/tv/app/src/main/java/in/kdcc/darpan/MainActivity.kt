@@ -54,6 +54,12 @@ class MainActivity : Activity(), DeviceLink.Listener {
     private val scope = MainScope()
     private val syncLock = Mutex()
 
+    /** The server's public keys built into this APK (SEC1); empty in a build made before keys were set. */
+    private val manifestKeys by lazy { ManifestSignature.parseKeys(BuildConfig.MANIFEST_KEYS) }
+
+    /** Why the last manifest was refused, reported in the heartbeat until a good one arrives. */
+    @Volatile private var manifestRefused: String? = null
+
     private lateinit var prefs: Prefs
     private lateinit var api: Api
     private lateinit var cache: MediaCache
@@ -173,7 +179,12 @@ class MainActivity : Activity(), DeviceLink.Listener {
             freeBytes = { cache.dir.usableSpace },
         )
 
-        findViewById<Button>(R.id.changeServer).setOnClickListener { showSetup(null) }
+        findViewById<Button>(R.id.changeServer).apply {
+            setOnClickListener { showSetup(null) }
+            // Branch TVs (release) do not offer it on screen (SEC2); an installer uses the Menu key.
+            // A server it is pointed at still cannot sign manifests, so it cannot put content on screen.
+            if (!BuildConfig.DEBUG) visibility = View.GONE
+        }
         connectButton.setOnClickListener { saveServer() }
         serverInput.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE) {
@@ -582,8 +593,14 @@ class MainActivity : Activity(), DeviceLink.Listener {
      */
     private suspend fun sync(): Boolean = syncLock.withLock {
         try {
-            val raw = api.manifestRaw()
+            val signed = api.manifestSigned()
+            val required = !BuildConfig.DEBUG
+            ManifestSignature.check(signed.body, signed.signature, manifestKeys, required)?.let { throw ManifestRefusedException(it) }
+            val raw = signed.raw
             val m = api.parseManifest(raw)
+            ManifestSignature.checkScreen(m.screenId, prefs.deviceId, manifestKeys.isNotEmpty(), required)
+                ?.let { throw ManifestRefusedException(it) }
+            manifestRefused = null
             offer(raw, m)
             link?.sendHeartbeat()
             // May wait minutes; must not hold the sync lock. In rescue mode without the usual spread:
@@ -592,6 +609,11 @@ class MainActivity : Activity(), DeviceLink.Listener {
             return@withLock true
         } catch (e: CancellationException) {
             throw e
+        } catch (e: ManifestRefusedException) {
+            // Not from our server, or altered on the way: keep the last good manifest playing (SEC1).
+            Log.w(TAG, e.message ?: "Manifest refused")
+            manifestRefused = e.message
+            link?.sendHeartbeat()
         } catch (e: ApiException) {
             when (e.code) {
                 401, 403 -> onUnauthorized() // keeps playing; see onUnauthorized
@@ -1026,7 +1048,7 @@ class MainActivity : Activity(), DeviceLink.Listener {
                     val files = downloader.summary
                     put("filesReady", files.ready)
                     put("filesTotal", files.total)
-                    put("downloadError", files.lastError ?: JSONObject.NULL)
+                    put("downloadError", manifestRefused ?: files.lastError ?: JSONObject.NULL)
                 }
             }
     }

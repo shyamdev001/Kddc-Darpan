@@ -11,6 +11,10 @@ plugins {
 // When empty, the TV asks for it on first start.
 val defaultServerUrl = (System.getenv("DARPAN_SERVER_URL") ?: "").trim().replace("\"", "")
 
+// Manifest signing public keys (SEC1): GitHub Actions variable DARPAN_MANIFEST_KEYS, base64 SPKI,
+// comma-separated (made by `npm run keys:manifest -w @darpan/api`). Only base64 characters pass.
+val manifestKeys = (System.getenv("DARPAN_MANIFEST_KEYS") ?: "").filter { it.isLetterOrDigit() || it in "+/=," }
+
 // GitHub Actions run number plus a fixed offset (apps/tv/version.properties), so every build
 // installs over the previous one even after the run number starts again at 1 (docs/AUDIT.md K4).
 val runNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
@@ -34,6 +38,7 @@ android {
         versionCode = buildNumber
         versionName = "0.1.$buildNumber"
         buildConfigField("String", "DEFAULT_SERVER_URL", "\"$defaultServerUrl\"")
+        buildConfigField("String", "MANIFEST_KEYS", "\"$manifestKeys\"")
     }
 
     signingConfigs {

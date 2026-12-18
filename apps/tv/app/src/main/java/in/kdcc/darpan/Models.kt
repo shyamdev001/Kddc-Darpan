@@ -91,6 +91,8 @@ data class ManifestSettings(
 @Serializable
 data class Manifest(
     val version: String,
+    /** The screen this manifest was made for (signed with it, so it cannot be replayed to another TV). */
+    val screenId: String? = null,
     val generatedAt: String? = null,
     /** Every file to download and keep. */
     val items: List<ManifestItem> = emptyList(),
